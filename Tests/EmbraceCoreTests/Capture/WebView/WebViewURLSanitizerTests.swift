@@ -28,6 +28,15 @@
             return String(result.dropFirst("https://host/#".count))
         }
 
+        /// Builds a fragment made of `levels` hash routes nested in each other's query, e.g. `/1?/2?` + `tail`.
+        private func nestedHashRoute(levels: Int, tail: String) -> String {
+            var result = tail
+            for level in stride(from: levels, through: 1, by: -1) {
+                result = "/\(level)?" + result
+            }
+            return result
+        }
+
         /// Text with no `=` in it, used to build payloads of an exact length.
         private static let base64Body = String(
             repeating: "eyJsYXlvdXQiOnsidGl0bGUiOiJIb21lIn19",
@@ -169,6 +178,25 @@
         func test_redact_keepsALongRouteThatWouldBeDroppedAsAPayload() {
             let route = "/" + String(repeating: "a", count: WebViewURLSanitizer.opaqueSegmentThreshold + 10)
             XCTAssertEqual(redactFragment(route), route)
+        }
+
+        func test_redact_recursionLimitIsRespected() {
+            // exactly `maxRecursionDepth` nested hash routes are all redacted
+            let atLimit = nestedHashRoute(levels: WebViewURLSanitizer.maxRecursionDepth, tail: "k=v")
+            let atLimitExpected = nestedHashRoute(levels: WebViewURLSanitizer.maxRecursionDepth, tail: "k=")
+            XCTAssertEqual(redactFragment(atLimit), atLimitExpected)
+
+            // one level past the limit, recursion stops: the remaining route and its query are kept whole,
+            // unredacted, rather than crashing or hanging on a maliciously deep URL
+            let pastLimit = nestedHashRoute(levels: WebViewURLSanitizer.maxRecursionDepth + 1, tail: "k=v")
+            XCTAssertEqual(redactFragment(pastLimit), pastLimit)
+
+            // the opaque-length rule still applies to what's left once recursion stops: a long remainder
+            // is dropped rather than kept verbatim
+            let longTail = String(repeating: "a", count: WebViewURLSanitizer.opaqueSegmentThreshold + 1)
+            let pastLimitWithLongTail = nestedHashRoute(levels: WebViewURLSanitizer.maxRecursionDepth + 1, tail: longTail)
+            let expectedPrefix = nestedHashRoute(levels: WebViewURLSanitizer.maxRecursionDepth, tail: "")
+            XCTAssertEqual(redactFragment(pastLimitWithLongTail), expectedPrefix)
         }
 
         // MARK: - Rules 3 and 4: unstructured segments
